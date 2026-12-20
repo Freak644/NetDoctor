@@ -1,0 +1,13 @@
+[package]
+name = "netdoctor-desktop"
+version = "0.8.0"
+edition = "2021"
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+[dependencies]
+tauri = { version = "2", features = [] }
+netdoctor = { path = "../.." }
+serde_json = "1"
+clap = { version = "4.5", features = ["derive"] }
+[target.'cfg(target_os = "linux")'.dependencies]
+libc = "0.2"

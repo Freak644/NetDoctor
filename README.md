@@ -88,3 +88,6 @@ Offline mode defaults on; disable it explicitly for network probes. History is o
 Report export uses the webview download mechanism; verify behavior on each OS.
 Repairs reuse the CLI implementation and require preview and confirmation in the UI.
 No elevation is performed. Desktop build and native behavior are experimental.
+
+## Android v0.8.0
+See [android/README.md](android/README.md) for the native Android application and build instructions. Desktop placeholder icons are now included.
