@@ -1,9 +1,10 @@
 //! Bounded JSONL storage shared by the CLI, TUI and desktop.
 use crate::presentation::Sample;
 use std::{
-    fs::{self, File, OpenOptions},
+    fs::{self, File, OpenOptions, TryLockError},
     io::{self, Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
+    time::{Duration, Instant},
 };
 
 const ROWS: usize = 120;
@@ -52,6 +53,26 @@ fn read_tail(path: &Path) -> io::Result<Vec<Sample>> {
     Ok(rows)
 }
 
+// A transient conflict should not lose a sample, but a stalled writer must
+// not freeze the dashboard. Only retry lock acquisition, never the write.
+fn acquire_history_lock(file: &File) -> io::Result<()> {
+    let start = Instant::now();
+    let budget = Duration::from_millis(500);
+    loop {
+        match file.try_lock() {
+            Ok(()) => return Ok(()),
+            Err(TryLockError::Error(err)) => return Err(err),
+            Err(TryLockError::WouldBlock) => {
+                let remaining = budget.saturating_sub(start.elapsed());
+                if remaining.is_zero() {
+                    return Err(io::Error::new(io::ErrorKind::WouldBlock, "History is busy"));
+                }
+                std::thread::sleep(remaining.min(Duration::from_millis(10)));
+            }
+        }
+    }
+}
+
 fn update(path: &Path, sample: Option<&Sample>) -> io::Result<()> {
     let dir = path
         .parent()
@@ -70,8 +91,15 @@ fn update(path: &Path, sample: Option<&Sample>) -> io::Result<()> {
         opts.custom_flags(libc::O_NOFOLLOW);
     }
     let lock = opts.open(dir.join("history.lock"))?;
-    lock.try_lock()
-        .map_err(|e| io::Error::other(format!("History is busy ({e})")))?;
+    acquire_history_lock(&lock)?;
+    // Release explicitly, even if reading or replacing the history failed.
+    // Waiting for the last descriptor to close can delay lock release.
+    let result = write_locked(dir, path, sample);
+    let released = lock.unlock();
+    result.and(released)
+}
+
+fn write_locked(dir: &Path, path: &Path, sample: Option<&Sample>) -> io::Result<()> {
     let mut rows = read_tail(path)?;
     let mut tmp = tempfile::NamedTempFile::new_in(dir)?;
     if let Some(s) = sample {
@@ -117,6 +145,32 @@ mod tests {
         update(&path, None).unwrap();
         assert!(read_tail(&path).unwrap().is_empty());
     }
+
+    #[test]
+    fn busy_history_preserves_data_and_recovers_after_unlock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        fs::write(&path, b"preserve me").unwrap();
+        let owner = File::create(dir.path().join("history.lock")).unwrap();
+        owner.try_lock().unwrap();
+        let err = update(&path, None).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::WouldBlock);
+        assert_eq!(fs::read(&path).unwrap(), b"preserve me");
+        owner.unlock().unwrap();
+        update(&path, None).unwrap();
+        assert!(fs::read(&path).unwrap().is_empty());
+    }
+
+    #[test]
+    fn failed_update_releases_lock() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.jsonl");
+        fs::create_dir(&path).unwrap();
+        assert!(update(&path, None).is_err());
+        fs::remove_dir(&path).unwrap();
+        update(&path, None).unwrap();
+    }
+
     #[cfg(unix)]
     #[test]
     fn refuses_redirected_history() {
