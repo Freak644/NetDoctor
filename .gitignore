@@ -1,66 +1,32 @@
-# =========================
-# Rust
-# =========================
 target/
-**/*.rs.bk
-*.pdb
-
-# =========================
-# Node.js / React
-# =========================
 node_modules/
 dist/
-.vite/
-coverage/
-npm-debug.log*
-yarn-debug.log*
-yarn-error.log*
-
-# =========================
-# Android / Gradle
-# =========================
+desktop/src-tauri/gen/
 .gradle/
+.kotlin/
 build/
 local.properties
-.kotlin/
-.cxx/
-.externalNativeBuild/
-captures/
 *.apk
 *.aab
 *.jks
 *.keystore
+*.p12
+*.pem
+*.key
 keystore.properties
-
-# =========================
-# Environment and Secrets
-# =========================
 .env
 .env.*
 !.env.example
 *.local.json
-*.pem
-*.key
-
-# =========================
-# IDE / Editors
-# =========================
+*.log
 .idea/
 .vscode/
-*.iml
-*.swp
-*.swo
-
-# =========================
-# Operating Systems
-# =========================
 .DS_Store
 Thumbs.db
-Desktop.ini
-
-# =========================
-# Temporary Files
-# =========================
-*.log
-*.tmp
-*.bak
+/*.deb
+* text=auto
+*.sh text eol=lf
+*.png binary
+*.ico binary
+*.icns binary
+SHA256SUMS.txt

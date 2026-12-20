@@ -1,15 +1,70 @@
 name: CI
-on: [push, pull_request]
+on:
+  push:
+    branches: [dev, main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
 jobs:
-  test:
+  native:
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        include:
+          - {os: ubuntu-24.04, name: linux-x64, ext: '', bundle: deb}
+          - {os: windows-latest, name: windows-x64, ext: '.exe', bundle: nsis}
+          - {os: macos-15, name: macos-arm64, ext: '', bundle: app}
+          - {os: macos-15-intel, name: macos-x64, ext: '', bundle: app}
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
       - uses: dtolnay/rust-toolchain@stable
-      - run: cargo test
-      - run: cargo build --release
-      - run: cargo run --release -- diagnose --offline --json --redact
+        with:
+          components: rustfmt, clippy
+      - name: Install desktop libraries
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libxdo-dev libssl-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev
+      - run: cargo test --locked
+      - run: cargo clippy --locked --all-targets
+      - run: cargo build --locked --release
+      - run: cargo run --locked --release -- diagnose --offline --json --redact
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+      - name: Build and verify frontend
+        working-directory: desktop
+        run: |
+          npm ci
+          npm run build
+          npm test
+          npm audit --audit-level=high
+      - name: Build native desktop app
+        working-directory: desktop
+        run: npm run tauri -- build --bundles ${{ matrix.bundle }} -- --locked
+      - name: Package CLI and desktop
+        shell: bash
+        run: |
+          set -eu
+          mkdir -p stage
+          cp target/release/netdoctor${{ matrix.ext }} README.md LICENSE stage/
+          case "$RUNNER_OS" in
+            macOS) cp -R desktop/src-tauri/target/release/bundle/macos/*.app stage/ ;;
+            Windows) cp desktop/src-tauri/target/release/bundle/nsis/*.exe stage/ ;;
+            Linux) bash scripts/package-linux.sh "$PWD/stage/NetDoctor-linux-amd64.deb" ;;
+          esac
+          tar -czf netdoctor-${{ matrix.name }}.tar.gz -C stage .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: netdoctor-${{ matrix.name }}
+          path: netdoctor-*.tar.gz
+          if-no-files-found: error
+          retention-days: 14

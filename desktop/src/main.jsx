@@ -1,15 +1,353 @@
-import React,{useState,useEffect,useRef} from 'react';
-import {createRoot} from 'react-dom/client';
-import {invoke} from '@tauri-apps/api/core';
-import './style.css';
-function App(){
- const [page,P]=useState('Overview'),[data,D]=useState(null),[samples,S]=useState([]),[saved,H]=useState([]),[offline,O]=useState(true),[external,E]=useState(false),[record,R]=useState(false),[live,L]=useState(false),[busy,B]=useState(false),[error,F]=useState(''),[preview,V]=useState(null),[message,M]=useState(''),[details,T]=useState(false);const lock=useRef(false);
- async function run(){if(lock.current)return;lock.current=true;B(true);F('');try{const d=await invoke('scan',{offline,external,record});D(d);S(s=>[...s,d.full.metrics].slice(-60));}catch(e){F(String(e));}finally{lock.current=false;B(false);}}
- useEffect(()=>{if(!live)return;const id=setInterval(run,10000);return()=>clearInterval(id)},[live,offline,external,record]);
- useEffect(()=>{if(page==='History')invoke('history').then(H).catch(e=>F(String(e)))},[page]);
- async function repair(action,confirm=false){if(lock.current)return;lock.current=true;B(true);F('');try{const text=await invoke('repair_action',{action,confirm,offline});if(confirm){V(null);M(text);}else V({action,text});}catch(e){F(String(e));}finally{lock.current=false;B(false);}}
- function exportReport(redacted){if(!data)return;const blob=new Blob([JSON.stringify(redacted?data.redacted:data.full,null,2)],{type:'application/json'});const url=URL.createObjectURL(blob);const a=document.createElement('a');a.href=url;a.download=`netdoctor-${redacted?'redacted':'private'}.json`;a.click();setTimeout(()=>URL.revokeObjectURL(url),1000);}
- const m=data?.full.metrics;const checks=data?.full.checks??[];const points=samples.map((s,i)=>s.latency_ms==null?null:[i*600/Math.max(1,samples.length-1),100-Math.min(100,s.latency_ms/Math.max(1,...samples.map(x=>x.latency_ms??0))*90)]);let path='',open=false;for(const pt of points){if(!pt){open=false;continue;}path+=`${open?'L':'M'}${pt.join(' ')} `;open=true;}
- return <div className="shell"><aside><div className="brand"><span>✚</span> NetDoctor<small>NETWORK INTELLIGENCE / 0.7</small></div>{['Overview','Diagnostics','Interfaces','History','Repairs','Privacy'].map(x=><button key={x} className={page===x?'active':''} onClick={()=>{P(x);V(null)}}>{x}</button>)}<footer>LOCAL FIRST<br/>No telemetry</footer></aside><main><header><div><small>NETWORK WORKSPACE</small><h1>{page}</h1></div><button className="primary" disabled={busy} onClick={run}>{busy?'Working…':'Run diagnostics'}</button></header><section className="controls"><label><input type="checkbox" checked={offline} disabled={busy} onChange={e=>{O(e.target.checked);V(null)}}/> Offline only</label><label><input type="checkbox" checked={external} disabled={offline||busy} onChange={e=>E(e.target.checked)}/> External DNS / portal</label><label><input type="checkbox" checked={record} onChange={e=>R(e.target.checked)}/> Record history</label><label><input type="checkbox" checked={live} onChange={e=>L(e.target.checked)}/> Live (10s)</label></section>{!offline&&<p className="notice">Active probes may bypass application-level VPN or Tor proxies.</p>}{error&&<p role="alert" className="notice">{error}</p>}{page==='Overview'&&<><div className="metrics">{[['Connection',m?.state],['Latency',m?.latency_ms==null?null:m.latency_ms.toFixed(1)+' ms'],['Packet loss',m?.loss_pct==null?null:m.loss_pct+'%']].map(([k,v])=><article key={k}><small>{k}</small><h2>{v??'—'}</h2></article>)}</div><article><h3>Latency trend</h3><svg viewBox="0 0 600 110" role="img" aria-label="Latency history"><path d={path} fill="none" stroke="#55d6be" strokeWidth="2"/></svg><small>{samples.length} samples · missing values are gaps</small></article><article><h3>Findings</h3>{data?data.full.findings.map((x,i)=><p key={i}>{x}</p>):<p>Run diagnostics to begin.</p>}</article></>}{(page==='Diagnostics'||page==='Interfaces')&&<article><label><input type="checkbox" checked={details} onChange={e=>T(e.target.checked)}/> Technical details</label>{checks.map((c,i)=>(page==='Diagnostics'||['interfaces','routes','ipv6_routes','tunnel_interfaces','dns_config'].includes(c.name))&&<div className="check" key={i}><b>{c.name}</b><span className={c.status}>{c.status}</span><pre>{details?c.detail:data.summaries[i]}</pre></div>)}</article>}{page==='History'&&<article><h3>Saved samples</h3>{saved.length===0?<p>No saved history.</p>:saved.slice().reverse().map((s,i)=><div className="check" key={i}>{new Date(s.timestamp*1000).toLocaleString()} · {s.state} · {s.latency_ms??'—'} ms · {s.loss_pct??'—'}% loss</div>)}</article>}{page==='Repairs'&&<article><h3>Explicit repair operations</h3><p>Preview first. No automatic elevation or repair.</p>{[['flush-dns','Flush DNS cache'],['enable-wifi','Enable Wi-Fi'],['undo','Undo Wi-Fi repair']].map(([a,t])=><button key={a} disabled={busy} onClick={()=>repair(a)}>{t}</button>)}{preview&&<div className="notice"><p>{preview.text}</p><button disabled={busy||offline} onClick={()=>repair(preview.action,true)}>Confirm operation</button><button onClick={()=>V(null)}>Cancel</button></div>}{message&&<p>{message}</p>}</article>}{page==='Privacy'&&<article><h3>Report export</h3><p>Redacted export omits raw network details. Full reports may expose identifiers.</p><button disabled={!data} onClick={()=>exportReport(true)}>Export redacted JSON</button><button disabled={!data} onClick={()=>{if(window.confirm('Export private network details?'))exportReport(false)}}>Export full JSON</button><p>History is opt-in. Offline mode is enabled at startup.</p></article>}</main></div>
+import React, { useState, useEffect, useRef } from "react";
+import { createRoot } from "react-dom/client";
+import { invoke } from "@tauri-apps/api/core";
+import {
+  Activity,
+  LayoutDashboard,
+  Stethoscope,
+  Network,
+  History,
+  Wrench,
+  ShieldCheck,
+  RefreshCw,
+  Download,
+} from "lucide-react";
+import { Overview } from "./Overview";
+import "./style.css";
+
+const pages = {
+  Overview: LayoutDashboard,
+  Diagnostics: Stethoscope,
+  Interfaces: Network,
+  History,
+  Repairs: Wrench,
+  Privacy: ShieldCheck,
+};
+function App() {
+  const [page, setPage] = useState("Overview"),
+    [data, setData] = useState(),
+    [samples, setSamples] = useState([]),
+    [saved, setSaved] = useState([]);
+  const [offline, setOffline] = useState(true),
+    [external, setExternal] = useState(false),
+    [record, setRecord] = useState(false),
+    [live, setLive] = useState(false);
+  const [busy, setBusy] = useState(false),
+    [notice, setNotice] = useState(""),
+    [prompt, setPrompt] = useState(null);
+  const locked = useRef(false);
+  async function perform(task) {
+    if (locked.current) return;
+    locked.current = true;
+    setBusy(true);
+    setNotice("");
+    try {
+      await task();
+    } catch (e) {
+      setNotice(String(e));
+    } finally {
+      locked.current = false;
+      setBusy(false);
+    }
+  }
+  function run() {
+    return perform(async () => {
+      const result = await invoke("scan", { offline, external, record });
+      setData(result);
+      if (result.warning) setNotice("History unavailable. " + result.warning);
+      setSamples((old) => [...old, result.full.metrics].slice(-60));
+    });
+  }
+  useEffect(() => {
+    run();
+  }, [offline, external]);
+  useEffect(() => {
+    if (!live || prompt || busy || page === "Repairs") return;
+    const id = setTimeout(run, 10000);
+    return () => clearTimeout(id);
+  }, [live, offline, external, record, busy, prompt, page]);
+  useEffect(() => {
+    if (page === "History")
+      invoke("history")
+        .then(setSaved)
+        .catch((e) => setNotice(String(e)));
+  }, [page, data]);
+  function navigate(name) {
+    setPage(name);
+    setNotice("");
+    setPrompt(null);
+  }
+  function changeMode(local) {
+    setLive(false);
+    setOffline(local);
+    setExternal(false);
+    setData(null);
+    setSamples([]);
+  }
+  function repair(action, confirm = false) {
+    setLive(false);
+    return perform(async () => {
+      const text = await invoke("repair_action", { action, confirm, offline });
+      if (confirm) {
+        setNotice(text);
+        setData(null);
+      } else setPrompt({ text, apply: () => repair(action, true) });
+    });
+  }
+  function save(redacted) {
+    perform(async () => setNotice(await invoke("export_report", { redacted })));
+  }
+  function erase() {
+    perform(async () => {
+      await invoke("clear_history");
+      setSaved([]);
+      setSamples([]);
+      setNotice("Saved checks cleared.");
+    });
+  }
+  const checks = data?.full.checks ?? [];
+  const controls = [
+    ["Local only", offline, changeMode],
+    [
+      "External DNS + portal",
+      external,
+      (on) => {
+        setExternal(on);
+        setData(null);
+      },
+      offline,
+    ],
+    ["Save history", record, setRecord],
+    ["Live · 10s", live, setLive, page === "Repairs"],
+  ];
+  return (
+    <div className="shell">
+      <aside>
+        <div className="brand">
+          <Activity />
+          NetDoctor
+        </div>
+        <small>NETWORK TOOLS</small>
+        {Object.entries(pages).map(([name, Icon]) => (
+          <button
+            key={name}
+            className={page === name ? "active" : ""}
+            onClick={() => navigate(name)}
+          >
+            <Icon />
+            {name}
+          </button>
+        ))}
+        <footer>
+          <small>
+            <ShieldCheck /> No telemetry
+          </small>
+          NetDoctor · v1.0.0
+        </footer>
+      </aside>
+      <main>
+        <header>
+          <div>
+            <small>
+              {offline ? "LOCAL INSPECTION" : "NETWORK DIAGNOSTICS"}
+            </small>
+            <h1>{page}</h1>
+          </div>
+          <button className="primary" disabled={busy} onClick={run}>
+            <RefreshCw />
+            {busy ? "Working…" : "Run diagnostics"}
+          </button>
+        </header>
+        <section className="controls">
+          {controls.map(([name, on, change, disabled]) => (
+            <label key={name}>
+              <input
+                type="checkbox"
+                checked={on}
+                disabled={busy || !!disabled}
+                onChange={(e) => change(e.target.checked)}
+              />
+              {name}
+            </label>
+          ))}
+        </section>
+        {!offline && (
+          <p className="warning">
+            Checks contact example.com and 1.1.1.1. Direct probes can bypass app
+            proxies.
+            {external &&
+              " Public DNS and Google's HTTP portal test are enabled."}
+          </p>
+        )}
+        {notice && (
+          <p role="status" className="message">
+            {notice}
+          </p>
+        )}
+        {page === "Overview" && (
+          <Overview {...{ data, samples, offline }} go={navigate} />
+        )}
+        {(page === "Diagnostics" || page === "Interfaces") && (
+          <article>
+            <h3>Check details</h3>
+            <p>
+              Expand a row to inspect local output. It may contain private
+              network addresses.
+            </p>
+            {!data && <p>Run diagnostics for a fresh report.</p>}
+            {checks.map(
+              (c, i) =>
+                (page === "Diagnostics" ||
+                  [
+                    "interfaces",
+                    "routes",
+                    "ipv6_routes",
+                    "tunnel_interfaces",
+                    "dns_config",
+                  ].includes(c.name)) && (
+                  <details key={c.name}>
+                    <summary>
+                      <span className={c.status}>{c.status}</span>
+                      <strong>{c.name.replaceAll("_", " ")}</strong>
+                      <small>{data.summaries[i]}</small>
+                    </summary>
+                    <pre>{c.detail}</pre>
+                  </details>
+                ),
+            )}
+          </article>
+        )}
+        {page === "History" && (
+          <article>
+            <header>
+              <h3>Saved checks</h3>
+              <button
+                disabled={!saved.length || busy}
+                onClick={() =>
+                  setPrompt({
+                    text: "Delete saved checks from this account? The CLI and desktop share this file.",
+                    apply: erase,
+                  })
+                }
+              >
+                Clear history
+              </button>
+            </header>
+            <p>Up to 120 checks stay on this device. Saving is optional.</p>
+            {!saved.length && (
+              <p>
+                No saved checks yet. Enable Save history and run diagnostics.
+              </p>
+            )}
+            {saved
+              .slice()
+              .reverse()
+              .map((r, i) => (
+                <div key={i} className="row">
+                  <small>{new Date(r.timestamp * 1000).toLocaleString()}</small>
+                  <b>{r.state}</b>
+                  {r.latency_ms ?? "—"} ms · {r.loss_pct ?? "—"}% loss
+                </div>
+              ))}
+          </article>
+        )}
+        {page === "Repairs" && (
+          <article>
+            <h3>Review a repair</h3>
+            <p>
+              Each operation requires confirmation within 60 seconds. Run an
+              online check first. Only Wi-Fi radio changes support undo.
+            </p>
+            {[
+              ["flush-dns", "Flush DNS cache"],
+              ...(data?.linux
+                ? [
+                    ["enable-wifi", "Enable Wi-Fi radio"],
+                    ["undo", "Undo Wi-Fi repair"],
+                  ]
+                : []),
+            ].map(([a, t]) => (
+              <div className="row" key={a}>
+                {t}
+                <button
+                  disabled={offline || !data || busy}
+                  onClick={() => repair(a)}
+                >
+                  Preview
+                </button>
+              </div>
+            ))}
+            {offline && <p>Local only mode blocks changes.</p>}
+          </article>
+        )}
+        {page === "Privacy" && (
+          <article>
+            <h3>Export the latest report</h3>
+            <p>
+              Redacted reports include check outcomes, timestamp and performance
+              metrics. Full reports can expose addresses, interfaces and DNS
+              settings.
+            </p>
+            <div className="row">
+              Redacted JSON
+              <button disabled={!data || busy} onClick={() => save(true)}>
+                <Download />
+                Save to Downloads
+              </button>
+            </div>
+            <div className="row">
+              Full private JSON
+              <button
+                disabled={!data || busy}
+                onClick={() =>
+                  setPrompt({
+                    text: "Save raw network information to your Downloads folder?",
+                    apply: () => save(false),
+                  })
+                }
+              >
+                Review export
+              </button>
+            </div>
+            <p>
+              Local only starts enabled. Online checks test example.com and
+              1.1.1.1. Optional public DNS queries go to Cloudflare and Google.
+              Portal detection requests an unencrypted HTTP status from Google.
+            </p>
+          </article>
+        )}
+      </main>
+      {prompt && (
+        <div
+          className="scrim"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Confirm operation"
+          onKeyDown={(e) => {
+            if (e.key === "Escape") setPrompt(null);
+          }}
+        >
+          <article>
+            <h3>Confirm operation</h3>
+            <p>{prompt.text}</p>
+            <div className="row">
+              <button autoFocus onClick={() => setPrompt(null)}>
+                Cancel
+              </button>
+              <button
+                className="primary"
+                onClick={() => {
+                  setPrompt(null);
+                  prompt.apply();
+                }}
+              >
+                Confirm
+              </button>
+            </div>
+          </article>
+        </div>
+      )}
+    </div>
+  );
 }
-createRoot(document.getElementById('root')).render(<App/>);
+createRoot(document.getElementById("root")).render(<App />);
